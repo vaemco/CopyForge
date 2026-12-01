@@ -1,0 +1,27 @@
+[package]
+name = "copyforge"
+version = "0.2.0-alpha.1"
+edition = "2024"
+license = "MIT"
+readme = "README.md"
+repository = "https://github.com/vaemco/CopyForge"
+keywords = ["windows", "backup", "file-sync", "gui", "gpui"]
+categories = ["gui", "filesystem", "os::windows-apis"]
+description = "Independent visual Windows desktop GUI frontend for robocopy.exe built with Rust and GPUI, featuring saved workflows, two-pass live progress, archived run logs, and PowerShell script export."
+
+[[bin]]
+name = "CopyForge"
+path = "src/main.rs"
+
+[dependencies]
+gpui-kit = "0.11.0"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", features = ["serde"] }
+dirs = "6"
+rfd = "0.18"
+
+[build-dependencies]
+winresource = "0.1"

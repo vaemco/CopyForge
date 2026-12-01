@@ -1,0 +1,126 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Tag name to publish (e.g. v0.2.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  publish-release:
+    name: Build and Publish Windows Release
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve and validate release tag
+        id: meta
+        shell: pwsh
+        run: |
+          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            "${{ inputs.release_tag }}"
+          } else {
+            "${{ github.ref_name }}"
+          }
+          $tag = $tag.Trim()
+          if (-not $tag) {
+            throw "Release tag cannot be empty."
+          }
+          $tagVersion = $tag.TrimStart('v')
+          $cargoToml = Get-Content -Raw Cargo.toml
+          if ($cargoToml -match '(?m)^version\s*=\s*"([^"]+)"') {
+            $crateVersion = $Matches[1]
+            if ("${{ github.event_name }}" -eq "push" -and $tagVersion -ne $crateVersion) {
+              throw "Tag version '$tagVersion' does not match Cargo.toml version '$crateVersion'."
+            }
+          }
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          $isPrerelease = if ($tagVersion -match '-') { "true" } else { "false" }
+          "is_prerelease=$isPrerelease" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run Clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Build release executable
+        run: cargo build --release --locked
+
+      - name: Package release assets
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $outDir = "release"
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+
+          $exeName = "CopyForge-$tag-windows-x64.exe"
+          $zipName = "CopyForge-$tag-windows-x64.zip"
+
+          Copy-Item "target/release/CopyForge.exe" "$outDir/$exeName" -Force
+
+          $stageDir = "$outDir/zip_stage"
+          New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
+          Copy-Item "target/release/CopyForge.exe" "$stageDir/CopyForge.exe" -Force
+          Copy-Item "README.md" "$stageDir/README.md" -Force
+          Copy-Item "LICENSE" "$stageDir/LICENSE" -Force
+          Compress-Archive -Path "$stageDir/*" -DestinationPath "$outDir/$zipName" -Force
+          Remove-Item -Recurse -Force $stageDir
+
+          $hashes = @()
+          foreach ($file in @($exeName, $zipName)) {
+            $hash = (Get-FileHash -Path "$outDir/$file" -Algorithm SHA256).Hash.ToLowerInvariant()
+            $hashes += "$hash  $file"
+          }
+          $hashes | Out-File -FilePath "$outDir/SHA256SUMS.txt" -Encoding ascii
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: CopyForge ${{ steps.meta.outputs.tag }}
+          prerelease: ${{ steps.meta.outputs.is_prerelease == 'true' }}
+          generate_release_notes: true
+          files: |
+            release/CopyForge-${{ steps.meta.outputs.tag }}-windows-x64.exe
+            release/CopyForge-${{ steps.meta.outputs.tag }}-windows-x64.zip
+            release/SHA256SUMS.txt
+          body: |
+            ## CopyForge ${{ steps.meta.outputs.tag }} (Windows x64)
+
+            Independent open-source Windows desktop GUI frontend for `robocopy.exe` built with Rust and GPUI.
+
+            ### Downloads
+            - `CopyForge-${{ steps.meta.outputs.tag }}-windows-x64.exe`: Standalone portable Windows executable (no installer required).
+            - `CopyForge-${{ steps.meta.outputs.tag }}-windows-x64.zip`: Archive containing `CopyForge.exe`, `README.md`, and `LICENSE`.
+            - `SHA256SUMS.txt`: SHA-256 checksums for verifying downloaded artifacts.
+
+            ### Checksum Verification (PowerShell)
+            ```powershell
+            Get-FileHash .\CopyForge-${{ steps.meta.outputs.tag }}-windows-x64.exe -Algorithm SHA256
+            ```
+
+            ### Notes
+            - Early-stage software: always test new configurations with `/L` (Dry Run) before running live transfers on critical data.
+            - Requires Windows 10 or Windows 11 (x64) with the built-in `robocopy.exe` utility.
+            - Unsigned open-source binaries may trigger a Windows SmartScreen prompt on first launch; verify the SHA-256 checksum and choose "More info" -> "Run anyway" if you trust the release.

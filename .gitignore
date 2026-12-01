@@ -1,0 +1,9 @@
+/target
+/dist
+generated_scripts/
+.env
+*.ps1
+*.pdb
+*.log
+.DS_Store
+Thumbs.db
