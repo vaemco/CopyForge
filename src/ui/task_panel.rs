@@ -19,6 +19,7 @@ use crate::robocopy::storage::RunRecord;
 
 use super::app::CopyForgeApp;
 use super::history_panel::render_history_panel;
+use super::log_reader_modal::tint;
 
 /// UI state for a single Robocopy execution tracked in the active queue.
 pub struct TaskItem {
@@ -280,10 +281,16 @@ pub fn render_task_panel(
                 TaskPhase::Cancelled => ("Cancelled".to_string(), muted_fg),
             };
 
-            let is_scanning = matches!(task.phase, TaskPhase::Scanning);
+            let is_fast_copying =
+                task.config.fast_start && matches!(task.phase, TaskPhase::Copying);
+            let is_indeterminate = matches!(task.phase, TaskPhase::Scanning)
+                || (is_fast_copying && task.planned_bytes == 0);
             let percent = task.percent();
             let eta_text = match &task.phase {
                 TaskPhase::Scanning => "ETA: Scanning...".to_string(),
+                TaskPhase::Copying if task.config.fast_start && task.planned_bytes == 0 => {
+                    "Fast Start (no ETA)".to_string()
+                }
                 TaskPhase::Copying => match task.estimated_remaining() {
                     Some(rem) => format!("ETA: {}", format_duration(rem)),
                     None => "ETA: Calculating...".to_string(),
@@ -298,11 +305,30 @@ pub fn render_task_panel(
                 None => "-- MB/s".to_string(),
             };
 
+            let files_counter = if task.config.fast_start && task.planned_files == 0 {
+                format!("Copied: {} files", task.files_copied)
+            } else {
+                format!("{} / {} files", task.files_copied, task.planned_files)
+            };
+
+            let size_counter = if task.config.fast_start && task.planned_bytes == 0 {
+                format!("{} | {}", format_size(task.bytes_copied), speed_text)
+            } else {
+                format!(
+                    "{} / {} | {}",
+                    format_size(task.bytes_copied),
+                    format_size(task.planned_bytes),
+                    speed_text
+                )
+            };
+
             let route_text = format!(
                 "{} -> {}",
                 truncate_tail(&task.config.normalized_source(), 24),
                 truncate_tail(&task.config.normalized_destination(), 24)
             );
+            let log_path = task.log_file.clone();
+            let run_id_reader = task.run_id.clone();
 
             let mut card = v_flex()
                 .gap_2()
@@ -324,6 +350,10 @@ pub fn render_task_panel(
                         )
                         .child(
                             div()
+                                .px_1p5()
+                                .py_0p5()
+                                .rounded_sm()
+                                .bg(tint(status_color, 0.16))
                                 .text_xs()
                                 .font_semibold()
                                 .text_color(status_color)
@@ -334,14 +364,18 @@ pub fn render_task_panel(
                 .child(
                     Progress::new(SharedString::from(format!("task-progress-{task_id}")))
                         .value(percent)
-                        .loading(is_scanning),
+                        .loading(is_indeterminate),
                 )
                 .child(
                     h_flex()
                         .justify_between()
                         .text_xs()
                         .text_color(fg)
-                        .child(format!("{percent:.0}% | {eta_text}"))
+                        .child(if is_fast_copying && task.planned_bytes == 0 {
+                            eta_text
+                        } else {
+                            format!("{percent:.0}% | {eta_text}")
+                        })
                         .child(format!("Elapsed: {}", format_duration(task.elapsed()))),
                 )
                 .child(
@@ -349,16 +383,8 @@ pub fn render_task_panel(
                         .justify_between()
                         .text_xs()
                         .text_color(muted_fg)
-                        .child(format!(
-                            "{} / {} files",
-                            task.files_copied, task.planned_files
-                        ))
-                        .child(format!(
-                            "{} / {} | {}",
-                            format_size(task.bytes_copied),
-                            format_size(task.planned_bytes),
-                            speed_text
-                        )),
+                        .child(files_counter)
+                        .child(size_counter),
                 );
 
             if !task.current_file.is_empty() && task.phase.is_active() {
@@ -407,15 +433,36 @@ pub fn render_task_panel(
                     );
             }
 
-            let logs_label = if task.show_logs { "Hide Logs" } else { "Logs" };
-            actions_row = actions_row.child(
-                Button::new(SharedString::from(format!("logs-task-{task_id}")))
-                    .xsmall()
-                    .label(logs_label)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.toggle_task_logs(task_id, cx);
-                    })),
-            );
+            let logs_label = if task.show_logs { "Hide Logs" } else { "Tail" };
+            actions_row = actions_row
+                .child(
+                    Button::new(SharedString::from(format!("logs-task-{task_id}")))
+                        .xsmall()
+                        .label(logs_label)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.toggle_task_logs(task_id, cx);
+                        })),
+                )
+                .child(
+                    Button::new(SharedString::from(format!("reader-task-{task_id}")))
+                        .xsmall()
+                        .label("Log Reader")
+                        .tooltip("Open this run in the color-coded In-App Log Reader.")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.open_log_reader(Some(run_id_reader.clone()), cx);
+                        })),
+                );
+            if !task.phase.is_active() {
+                actions_row = actions_row.child(
+                    Button::new(SharedString::from(format!("open-task-log-{task_id}")))
+                        .xsmall()
+                        .label("Open .log")
+                        .tooltip("Open the archived .log file in your default text viewer.")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.open_log_file_external(&log_path, cx);
+                        })),
+                );
+            }
 
             card = card.child(actions_row);
 

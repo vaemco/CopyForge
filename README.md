@@ -4,24 +4,51 @@ An independent, open-source Windows desktop GUI frontend for `robocopy.exe`, bui
 
 CopyForge provides a visual job builder with collapsible flag categories, hover tooltips for every option, reusable workflow profiles, curated templates with usage guidance, live in-app two-pass progress tracking, persistent run history with archived `.log` files, and PowerShell `.ps1` script export.
 
-> **Early Alpha Notice**: CopyForge is currently in early alpha (`0.2.0-alpha.1`). Features, configuration schemas, and UI workflows are actively evolving. Always test new paths and options with `/L` (Dry Run) before running live transfers on critical data.
+> **Early Alpha Notice**: CopyForge is currently in early alpha (`0.2.0-alpha.2`). Features, configuration schemas, and UI workflows are actively evolving. Always test new paths and options with `/L` (Dry Run) before running live transfers on critical data.
 
 ## Screenshots
 
-### Dark Theme
+### Workspace Overview (Folders, Favorites, Workflows & History)
 
-![CopyForge Dark Theme](docs/screenshots/main-dark.png)
+![CopyForge Workspace Overview](docs/screenshots/workspace-overview.png)
 
-### Light Theme
+### Safety Legend, Color-Coded Options & Destructive Guardrails
 
-![CopyForge Light Theme](docs/screenshots/main-light.png)
+![CopyForge Options and Safety Legend](docs/screenshots/options-and-safety.png)
+
+### In-App Log Reader (Line-by-Line Severity Highlighting)
+
+![CopyForge In-App Log Reader](docs/screenshots/log-reader.png)
+
+Both **Dark** and **Light** themes are built in and can be switched anytime from the header button (or started in Light mode via `COPYFORGE_THEME=light`).
+
+## Technical Specifications & Resource Footprint
+
+CopyForge is compiled as a native Windows desktop executable in Rust using GPU-accelerated GPUI (`gpui-kit`) with no Electron, WebView, Node.js, or JVM runtime overhead.
+
+| Metric | Value / Details |
+| :--- | :--- |
+| **Language & UI Stack** | Rust (Edition 2024), GPUI (`gpui-kit`), native Windows APIs (`windows-sys`) |
+| **Standalone Binary Size** | ~27.2 MB (`CopyForge.exe`, single portable executable with embedded icon) |
+| **Idle RAM (Task Manager / Private Working Set)** | ~21-25 MB (measured 21.4 MB idle on Windows 11 x64) |
+| **Idle RAM (Total Working Set incl. shared OS/GPU DLLs)** | ~73 MB |
+| **Idle CPU Usage** | ~0% (background event ticker stops automatically when no tasks are active) |
+| **Process Lifecycle Safety** | Native Win32 Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`) |
+| **Data & Logs Storage** | `%APPDATA%\CopyForge` (overridable via `COPYFORGE_DATA_DIR` for portable setups) |
+
+Note: Memory figures vary slightly depending on Windows version, DPI display scaling, GPU driver, and the number of loaded history records.
 
 ## Features
 
-- **Smart Folder Pickers**: `Browse` opens the native Windows picker in the currently entered Source or Destination folder (or the nearest existing parent directory), with a one-click `Swap` button.
-- **Workflows and Built-in Templates**: Save recurring Source, Destination, Task Name, and option setups as named workflows, or apply 6 built-in presets (`Safe Backup`, `NAS / Samba Sync`, `Dev Project Backup`, `Large Media / ISOs`, `Mirror Sync`, `Dry Run Preview`) with "When to use" guidance.
-- **Collapsible Flag Categories**: Toggle 26 flags organized into `Copy Behavior`, `Links and Junctions`, `Attributes and Security`, `File Selection`, and `Network and I/O`, plus `Performance, Retries, and Exclusions` (`/MT`, `/R`, `/W`, `/XD`, `/XF`). Every option includes hover tooltips, active flag summaries, and visual highlights for destructive flags.
-- **Two-Pass Live Progress Queue**: Executes Pass 1 (`/L /NFL`) to scan planned file and byte totals, followed by Pass 2 (`/NC /FP /BYTES`) with a live progress bar, file and GiB counters, MB/s throughput, ETA, elapsed time, live log tail, and process tree cancellation (`taskkill.exe`).
+- **Smart Folder Pickers & Favorite Folders**: `Browse` opens the native Windows picker in the currently entered Source or Destination folder (or the nearest existing parent directory), with a one-click `Swap` button. Use `Pin` to save frequently used folders as Favorite Folders (`favorites.json`) with one-click `-> Src` / `-> Dst` assignment.
+- **Collapsible Workflows & Built-in Templates**: Collapse or expand the entire Workflows and Templates panel, save recurring Source, Destination, Task Name, and option setups as named workflows, or apply 6 color-coded presets (`Safe Backup`, `NAS / Samba Sync`, `Dev Project Backup`, `Large Media / ISOs`, `Mirror Sync`, `Dry Run Preview`) with "When to use" guidance.
+- **Safety Legend & Color-Coded Options**: Toggle 26 flags organized into `Copy Behavior`, `Links and Junctions`, `Attributes and Security`, `File Selection`, and `Network and I/O`, plus `Performance, Retries, and Exclusions` (`/MT`, `/R`, `/W`, `/XD`, `/XF`). A built-in Safety Legend highlights `DANGER` flags (red: `/MIR`, `/PURGE`, `/MOV`, `/MOVE`), `CAUTION` flags (orange: `/COPYALL`, `/SEC`, `/B`, `/ZB`), and `SAFE` options.
+- **CPU-Aware `/MT` Thread Advisor**: Automatically detects the machine's logical CPU thread count (`available_parallelism`) to pick a balanced default `/MT` setting (preventing 16-thread overload on older 2-4 core PCs), includes a one-click `Auto (/MT:...)` button, and warns when `/MT` is unusually high for the detected CPU.
+- **In-App Log Reader Popup**: Click `Logs (N)` in the top bar or `Log Reader` on any task/history card to open a master-detail popup listing all runs on the left and a line-by-line color-coded log viewer on the right (red = Error, orange = Warning, green = Success, blue = Section), with `All Lines`, `Errors & Warnings`, and `Errors Only` filters.
+- **Two-Pass Live Progress Queue & Fast Start Mode**: By default, runs Pass 1 (`/L /NFL /UNICODE`) to scan planned file and byte totals, followed by Pass 2 (`/NC /FP /BYTES /UNICODE`) with a live progress bar, file and GiB counters, MB/s throughput, ETA, elapsed time, live log tail, and `Open .log`. Enable **Fast Start** to skip Pass 1 on huge NAS/SMB shares and start copying immediately with live counters.
+- **Native Win32 Job Object Cancellation**: Attaches spawned `robocopy.exe` processes to a Windows Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`) for instant cancellation without external `taskkill.exe` calls and automatic cleanup if the app closes.
+- **Unicode & Multi-Locale Output Support**: Uses `/UNICODE` with BOM/UTF-16LE/UTF-8/OEM decoding and positional 6-column Robocopy summary parsing so accented/CJK paths and non-English Windows locales work reliably.
+- **Destructive Flag Guardrails**: Pinned bottom action bar highlights active destructive flags (`/MIR`, `/PURGE`, `/MOV`, `/MOVE`) with a warning banner, header mode pills (`DRY RUN`, `DESTRUCTIVE`, `FAST START`), and a one-click `Enable /L Dry Run` button.
 - **Persistent Run History & Log Archive**: Automatically records every completed, failed, or cancelled run with a plain-English Robocopy exit code explanation, extracted error highlights, inline log viewer, `Open .log`, `Open Archive Folder`, and one-click `Load Config` restore.
 - **PowerShell `.ps1` Generator**: Live preview of both the raw `robocopy.exe` command and a standalone two-pass PowerShell `Write-Progress` script, with `Save .ps1`, `Run in PowerShell`, and `Copy .ps1`.
 - **Dark & Light Themes**: Switch themes at any time from the header button, or start in Light mode by setting `COPYFORGE_THEME=light`.
@@ -85,9 +112,10 @@ The release executable uses `#![cfg_attr(not(debug_assertions), windows_subsyste
 
 ## Persistent Data Location
 
-Saved workflows, run history metadata (capped at 500 records), and archived `.log` files are stored locally under your Windows user profile:
+Saved workflows, favorite folders, run history metadata (capped at 500 records), and archived `.log` files are stored locally under `%APPDATA%\CopyForge` by default (or inside `COPYFORGE_DATA_DIR` when that environment variable is set for portable usage):
 
 - `%APPDATA%\CopyForge\profiles.json`
+- `%APPDATA%\CopyForge\favorites.json`
 - `%APPDATA%\CopyForge\history.json`
 - `%APPDATA%\CopyForge\logs\*.log`
 
@@ -95,14 +123,14 @@ Saved workflows, run history metadata (capped at 500 records), and archived `.lo
 
 This repository includes two GitHub Actions workflows:
 
-- **CI ([.github/workflows/ci.yml](.github/workflows/ci.yml))**: Runs on `push` to `main`, pull requests, and manual dispatch on `windows-latest`. Verifies formatting (`cargo fmt --all -- --check`), linting (`cargo clippy --all-targets -- -D warnings`), and builds `target/release/CopyForge.exe`, uploading it as a workflow artifact.
-- **Automated Releases ([.github/workflows/release.yml](.github/workflows/release.yml))**: Triggers on version tags matching `v*` (or manual `workflow_dispatch`). Verifies that the tag matches the version in `Cargo.toml`, marks pre-release tags containing `-alpha`, `-beta`, or `-rc` automatically as GitHub Pre-releases, runs formatting/clippy/release build checks, packages `CopyForge-<tag>-windows-x64.exe`, `CopyForge-<tag>-windows-x64.zip`, and `SHA256SUMS.txt`, and publishes a GitHub Release automatically.
+- **CI ([.github/workflows/ci.yml](.github/workflows/ci.yml))**: Runs on `push` to `main`, pull requests, and manual dispatch on `windows-latest`. Verifies formatting (`cargo fmt --all -- --check`), linting (`cargo clippy --all-targets -- -D warnings`), unit tests (`cargo test --locked`), and builds `target/release/CopyForge.exe`, uploading it as a workflow artifact.
+- **Automated Releases ([.github/workflows/release.yml](.github/workflows/release.yml))**: Triggers on version tags matching `v*` (or manual `workflow_dispatch`). Verifies that the tag matches the version in `Cargo.toml`, marks pre-release tags containing `-alpha`, `-beta`, or `-rc` automatically as GitHub Pre-releases, runs formatting/clippy/unit test/release build checks, packages `CopyForge-<tag>-windows-x64.exe`, `CopyForge-<tag>-windows-x64.zip`, and `SHA256SUMS.txt`, and publishes a GitHub Release automatically.
 
 To trigger a new release after updating `version` in `Cargo.toml` and `CHANGELOG.md`:
 
 ```powershell
-git tag -s v0.2.0-alpha.1 -m "CopyForge v0.2.0-alpha.1 (Early Alpha)"
-git push origin v0.2.0-alpha.1
+git tag -s v0.2.0-alpha.2 -m "CopyForge v0.2.0-alpha.2 (Early Alpha)"
+git push origin v0.2.0-alpha.2
 ```
 
 ## Project Structure
@@ -111,10 +139,12 @@ git push origin v0.2.0-alpha.1
 - `build.rs` and `assets/app.ico`: Embeds the Windows application icon (resource ID `1`) and executable metadata.
 - `src/main.rs`: Application entry point, optional `COPYFORGE_THEME` override, window setup, and GPUI launch.
 - `src/robocopy/options.rs`: Flag catalog, built-in templates, Robocopy exit code decoder, path normalization, exclusion token parser, and argument builder.
-- `src/robocopy/storage.rs`: Persistent JSON storage for workflows (`profiles.json`), run history (`history.json`), `.log` archive paths, and error highlight extraction.
+- `src/robocopy/storage.rs`: Persistent JSON storage for workflows (`profiles.json`), favorite folders (`favorites.json`), run history (`history.json`), `.log` archive paths, error highlight extraction, and log line severity classification.
 - `src/robocopy/script.rs`: Two-pass PowerShell `.ps1` generator, file saver, and external PowerShell launcher.
-- `src/robocopy/runner.rs`: Background two-pass `robocopy.exe` runner streaming stdout and stderr into archive logs and live UI events.
-- `src/ui/app.rs`: Main split-pane GPUI view (`CopyForgeApp`), smart `rfd` folder/file pickers, workflow/history actions, and background event ticker.
+- `src/robocopy/runner.rs`: Background two-pass or Fast Start `robocopy.exe` runner with Win32 Job Object management and locale-independent summary parsing.
+- `src/robocopy/win_platform.rs`: Windows Job Object RAII wrapper (`WinJobObject`) and `decode_robocopy_bytes` (UTF-8, UTF-16LE, hybrid `/UNICODE`, and OEM fallback).
+- `src/ui/app.rs`: Main split-pane GPUI view (`CopyForgeApp`), smart `rfd` folder/file pickers, favorite folders, workflow/history actions, and background event ticker.
+- `src/ui/log_reader_modal.rs`: Full-window In-App Log Reader popup with left run picker, line-by-line severity coloring, and error/warning filters.
 - `src/ui/workflows_panel.rs`: Saved workflows manager and collapsible built-in templates grid.
 - `src/ui/options_panel.rs`: Collapsible option categories with hover tooltips and performance/exclusion fields.
 - `src/ui/task_panel.rs`: Tabbed right sidebar switching between the live `Tasks` queue and `History` archive.

@@ -1,6 +1,6 @@
 [package]
 name = "copyforge"
-version = "0.2.0-alpha.1"
+version = "0.2.0-alpha.2"
 edition = "2024"
 license = "MIT"
 readme = "README.md"
@@ -12,6 +12,10 @@ description = "Independent visual Windows desktop GUI frontend for robocopy.exe 
 [[bin]]
 name = "CopyForge"
 path = "src/main.rs"
+
+[features]
+default = []
+demo-screenshots = []
 
 [dependencies]
 gpui-kit = "0.11.0"
@@ -25,3 +29,12 @@ rfd = "0.18"
 
 [build-dependencies]
 winresource = "0.1"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Security",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }

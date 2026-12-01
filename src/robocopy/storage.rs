@@ -8,6 +8,14 @@ use super::options::RobocopyConfig;
 const MAX_HISTORY_RECORDS: usize = 500;
 const MAX_ERROR_HIGHLIGHTS: usize = 40;
 
+/// Persistent user-pinned folder location for quick Source/Destination reuse.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FavoriteFolder {
+    pub id: String,
+    pub label: String,
+    pub path: String,
+}
+
 /// Reusable user-saved workflow preset (folders, task name, and all Robocopy options).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SavedProfile {
@@ -48,8 +56,15 @@ pub struct RunRecord {
     pub log_file: PathBuf,
 }
 
-/// Returns the root application data folder under `%APPDATA%\CopyForge`.
+/// Returns the root application data folder, honoring `COPYFORGE_DATA_DIR` when set
+/// and otherwise defaulting to `%APPDATA%\CopyForge`.
 pub fn data_root_dir() -> PathBuf {
+    if let Ok(override_dir) = std::env::var("COPYFORGE_DATA_DIR") {
+        let trimmed = override_dir.trim();
+        if !trimmed.is_empty() {
+            return PathBuf::from(trimmed);
+        }
+    }
     dirs::data_dir()
         .unwrap_or_else(|| PathBuf::from("."))
         .join("CopyForge")
@@ -66,6 +81,86 @@ fn profiles_path() -> PathBuf {
 
 fn history_path() -> PathBuf {
     data_root_dir().join("history.json")
+}
+
+fn favorites_path() -> PathBuf {
+    data_root_dir().join("favorites.json")
+}
+
+/// Loads pinned favorite folders from `favorites.json`.
+pub fn load_favorites() -> Vec<FavoriteFolder> {
+    let path = favorites_path();
+    let Ok(raw) = std::fs::read_to_string(&path) else {
+        return Vec::new();
+    };
+    serde_json::from_str(&raw).unwrap_or_default()
+}
+
+/// Writes pinned favorite folders to `favorites.json`.
+pub fn save_favorites(favorites: &[FavoriteFolder]) -> Result<(), String> {
+    let path = favorites_path();
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|err| format!("Failed to create favorites directory: {err}"))?;
+    }
+    let json = serde_json::to_string_pretty(favorites)
+        .map_err(|err| format!("Failed to serialize favorites: {err}"))?;
+    std::fs::write(&path, json).map_err(|err| format!("Failed to write {}: {err}", path.display()))
+}
+
+/// Adds or updates a favorite folder by normalized path (case-insensitive) and returns its label.
+pub fn upsert_favorite(
+    favorites: &mut Vec<FavoriteFolder>,
+    label: Option<String>,
+    raw_path: &str,
+) -> Result<String, String> {
+    let normalized = RobocopyConfig::normalize_windows_path(raw_path);
+    if normalized.is_empty() {
+        return Err("Folder path cannot be empty.".to_string());
+    }
+
+    let derived_label = label
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| {
+            Path::new(&normalized)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .filter(|n| !n.is_empty())
+                .map(|n| n.to_string())
+                .unwrap_or_else(|| normalized.clone())
+        });
+
+    if let Some(existing) = favorites
+        .iter_mut()
+        .find(|fav| fav.path.eq_ignore_ascii_case(&normalized))
+    {
+        existing.label = derived_label.clone();
+        existing.path = normalized;
+    } else {
+        let id = format!(
+            "fav_{}_{}",
+            Local::now().format("%Y%m%d_%H%M%S"),
+            favorites.len() + 1
+        );
+        favorites.insert(
+            0,
+            FavoriteFolder {
+                id,
+                label: derived_label.clone(),
+                path: normalized,
+            },
+        );
+    }
+
+    save_favorites(favorites)?;
+    Ok(derived_label)
+}
+
+/// Deletes a pinned favorite folder by ID and persists the updated list.
+pub fn delete_favorite(favorites: &mut Vec<FavoriteFolder>, id: &str) -> Result<(), String> {
+    favorites.retain(|fav| fav.id != id);
+    save_favorites(favorites)
 }
 
 /// Generates a unique timestamped run ID and corresponding `.log` file path.
@@ -241,4 +336,115 @@ pub fn extract_error_highlights(log_text: &str) -> Vec<String> {
     }
 
     highlights
+}
+
+/// Semantic severity level for a line inside a CopyForge/Robocopy `.log` file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LogSeverity {
+    Error,
+    Warning,
+    Success,
+    Section,
+    Info,
+}
+
+/// Classifies a single log line for color-coded rendering and filtering in the Log Reader.
+pub fn classify_log_line(line: &str) -> LogSeverity {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return LogSeverity::Info;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+
+    // Skip Robocopy's standard column header row that contains the literal word "FAILED".
+    if lower.contains("total")
+        && lower.contains("copied")
+        && lower.contains("skipped")
+        && lower.contains("extras")
+    {
+        return LogSeverity::Section;
+    }
+
+    if lower.starts_with("[stderr]")
+        || lower.starts_with("fatal:")
+        || lower.starts_with("status: failed")
+        || lower.starts_with("error:")
+        || lower.contains("error ")
+        || lower.contains("access is denied")
+        || lower.contains("the system cannot")
+        || lower.contains("network path was not found")
+        || lower.contains("invalid parameter")
+        || (lower.contains("failed") && !lower.starts_with("command:"))
+    {
+        return LogSeverity::Error;
+    }
+
+    if lower.contains("retrying")
+        || lower.contains("waiting ")
+        || lower.contains("warning")
+        || lower.contains("cancelled")
+        || lower.contains("mismatch")
+        || lower.contains("*extra ")
+        || lower.contains("extra dir")
+        || lower.contains("extra file")
+        || lower.contains("skipped")
+    {
+        return LogSeverity::Warning;
+    }
+
+    if lower.starts_with("status: completed")
+        || lower.contains("exit code 0")
+        || lower.contains("(success)")
+    {
+        return LogSeverity::Success;
+    }
+
+    if trimmed.starts_with("====")
+        || trimmed.starts_with("----")
+        || lower.starts_with("pass 1:")
+        || lower.starts_with("pass 2:")
+        || lower.starts_with("fast start")
+        || lower.starts_with("executing copy")
+        || lower.starts_with("task:")
+        || lower.starts_with("started:")
+        || lower.starts_with("finished:")
+        || lower.starts_with("source:")
+        || lower.starts_with("destination:")
+        || lower.starts_with("mode:")
+        || lower.starts_with("command:")
+        || lower.starts_with("files copied:")
+        || lower.starts_with("files :")
+        || lower.starts_with("bytes :")
+        || lower.starts_with("dirs :")
+    {
+        return LogSeverity::Section;
+    }
+
+    LogSeverity::Info
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extract_error_highlights_skips_summary_header_and_captures_real_errors() {
+        let sample = "\
+Source: C:\\Data\\Src
+Destination: D:\\Data\\Dst
+Command: robocopy.exe C:\\Data\\Src D:\\Data\\Dst /E
+               Total    Copied   Skipped  Mismatch    FAILED    Extras
+   Files :         2         1         0         0         1         0
+2026/12/01 11:00:00 ERROR 5 (0x00000005) Copying File C:\\Data\\Src\\locked.bin
+Access is denied.
+[STDERR] unexpected failure
+FATAL: Robocopy scan failed
+";
+        let highlights = extract_error_highlights(sample);
+        assert_eq!(highlights.len(), 4);
+        assert!(highlights[0].contains("ERROR 5"));
+        assert_eq!(highlights[1], "Access is denied.");
+        assert_eq!(highlights[2], "[STDERR] unexpected failure");
+        assert_eq!(highlights[3], "FATAL: Robocopy scan failed");
+    }
 }

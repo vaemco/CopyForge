@@ -35,6 +35,31 @@ impl FlagCategory {
     }
 }
 
+/// Returns the number of logical CPU threads detected on this machine (minimum 1, fallback 4).
+pub fn detected_logical_cores() -> usize {
+    std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .max(1)
+}
+
+/// Computes a balanced Robocopy `/MT` thread count based on available logical CPU cores
+/// so older dual/quad-core machines are not overloaded while multi-core systems stay fast.
+pub fn recommended_mt_threads(logical_cores: usize) -> u16 {
+    match logical_cores {
+        0..=2 => 2,
+        3..=4 => 4,
+        5..=8 => 8,
+        9..=16 => 12,
+        _ => 16,
+    }
+}
+
+/// Returns the default `/MT` thread count tailored to the current processor.
+pub fn default_mt_threads() -> u16 {
+    recommended_mt_threads(detected_logical_cores())
+}
+
 /// Static metadata describing a single Robocopy checkbox option.
 #[derive(Debug, Clone, Copy)]
 pub struct FlagSpec {
@@ -45,6 +70,7 @@ pub struct FlagSpec {
     pub category: FlagCategory,
     pub default_enabled: bool,
     pub destructive: bool,
+    pub caution: bool,
 }
 
 /// Complete catalog of supported Robocopy options with hover descriptions.
@@ -58,6 +84,7 @@ pub const ALL_FLAGS: &[FlagSpec] = &[
         category: FlagCategory::CopyBehavior,
         default_enabled: true,
         destructive: false,
+        caution: false,
     },
     FlagSpec {
         id: "flag_s",
@@ -67,6 +94,7 @@ pub const ALL_FLAGS: &[FlagSpec] = &[
         category: FlagCategory::CopyBehavior,
         default_enabled: false,
         destructive: false,
+        caution: false,
     },
     FlagSpec {
         id: "flag_mir",
@@ -76,6 +104,7 @@ pub const ALL_FLAGS: &[FlagSpec] = &[
         category: FlagCategory::CopyBehavior,
         default_enabled: false,
         destructive: true,
+        caution: false,
     },
     FlagSpec {
         id: "flag_purge",
@@ -85,6 +114,7 @@ pub const ALL_FLAGS: &[FlagSpec] = &[
         category: FlagCategory::CopyBehavior,
         default_enabled: false,
         destructive: true,
+        caution: false,
     },
     FlagSpec {
         id: "flag_mov",
@@ -94,6 +124,7 @@ pub const ALL_FLAGS: &[FlagSpec] = &[
         category: FlagCategory::CopyBehavior,
         default_enabled: false,
         destructive: true,
+        caution: false,
     },
     FlagSpec {
         id: "flag_move",
@@ -103,6 +134,7 @@ pub const ALL_FLAGS: &[FlagSpec] = &[
         category: FlagCategory::CopyBehavior,
         default_enabled: false,
         destructive: true,
+        caution: false,
     },
     FlagSpec {
         id: "flag_l",
@@ -112,6 +144,7 @@ pub const ALL_FLAGS: &[FlagSpec] = &[
         category: FlagCategory::CopyBehavior,
         default_enabled: false,
         destructive: false,
+        caution: false,
     },
     // Links and Junctions
     FlagSpec {
@@ -122,6 +155,7 @@ pub const ALL_FLAGS: &[FlagSpec] = &[
         category: FlagCategory::LinksAndJunctions,
         default_enabled: true,
         destructive: false,
+        caution: false,
     },
     FlagSpec {
         id: "flag_xjd",
@@ -131,6 +165,7 @@ pub const ALL_FLAGS: &[FlagSpec] = &[
         category: FlagCategory::LinksAndJunctions,
         default_enabled: false,
         destructive: false,
+        caution: false,
     },
     FlagSpec {
         id: "flag_xjf",
@@ -140,6 +175,7 @@ pub const ALL_FLAGS: &[FlagSpec] = &[
         category: FlagCategory::LinksAndJunctions,
         default_enabled: false,
         destructive: false,
+        caution: false,
     },
     FlagSpec {
         id: "flag_sl",
@@ -149,25 +185,28 @@ pub const ALL_FLAGS: &[FlagSpec] = &[
         category: FlagCategory::LinksAndJunctions,
         default_enabled: true,
         destructive: false,
+        caution: false,
     },
     // Attributes and Security
     FlagSpec {
         id: "flag_copyall",
         flag: "/COPYALL",
         label: "/COPYALL (All metadata & ACLs)",
-        description: "Copy all file info: Data, Attributes, Timestamps, Security ACLs, Owner, and Auditing (/COPY:DATSOU). May require Administrator privileges.",
+        description: "Copy all file info: Data, Attributes, Timestamps, Security ACLs, Owner, and Auditing (/COPY:DATSOU). May overwrite destination ACLs and require Administrator privileges.",
         category: FlagCategory::AttributesAndSecurity,
         default_enabled: false,
         destructive: false,
+        caution: true,
     },
     FlagSpec {
         id: "flag_sec",
         flag: "/SEC",
         label: "/SEC (NTFS security)",
-        description: "Copy files with NTFS security permissions (/COPY:DATS).",
+        description: "Copy files with NTFS security permissions (/COPY:DATS). May overwrite destination permissions or fail on non-NTFS shares.",
         category: FlagCategory::AttributesAndSecurity,
         default_enabled: false,
         destructive: false,
+        caution: true,
     },
     FlagSpec {
         id: "flag_dcopy_dat",
@@ -177,6 +216,7 @@ pub const ALL_FLAGS: &[FlagSpec] = &[
         category: FlagCategory::AttributesAndSecurity,
         default_enabled: false,
         destructive: false,
+        caution: false,
     },
     FlagSpec {
         id: "flag_fft",
@@ -186,6 +226,7 @@ pub const ALL_FLAGS: &[FlagSpec] = &[
         category: FlagCategory::AttributesAndSecurity,
         default_enabled: false,
         destructive: false,
+        caution: false,
     },
     FlagSpec {
         id: "flag_dst",
@@ -195,6 +236,7 @@ pub const ALL_FLAGS: &[FlagSpec] = &[
         category: FlagCategory::AttributesAndSecurity,
         default_enabled: false,
         destructive: false,
+        caution: false,
     },
     // File Selection
     FlagSpec {
@@ -205,6 +247,7 @@ pub const ALL_FLAGS: &[FlagSpec] = &[
         category: FlagCategory::FileSelection,
         default_enabled: false,
         destructive: false,
+        caution: false,
     },
     FlagSpec {
         id: "flag_xn",
@@ -214,6 +257,7 @@ pub const ALL_FLAGS: &[FlagSpec] = &[
         category: FlagCategory::FileSelection,
         default_enabled: false,
         destructive: false,
+        caution: false,
     },
     FlagSpec {
         id: "flag_xc",
@@ -223,6 +267,7 @@ pub const ALL_FLAGS: &[FlagSpec] = &[
         category: FlagCategory::FileSelection,
         default_enabled: false,
         destructive: false,
+        caution: false,
     },
     FlagSpec {
         id: "flag_xl",
@@ -232,6 +277,7 @@ pub const ALL_FLAGS: &[FlagSpec] = &[
         category: FlagCategory::FileSelection,
         default_enabled: false,
         destructive: false,
+        caution: false,
     },
     // Network and I/O
     FlagSpec {
@@ -242,24 +288,27 @@ pub const ALL_FLAGS: &[FlagSpec] = &[
         category: FlagCategory::NetworkAndIo,
         default_enabled: false,
         destructive: false,
+        caution: false,
     },
     FlagSpec {
         id: "flag_b",
         flag: "/B",
         label: "/B (Backup mode)",
-        description: "Backup mode using Windows SeBackupPrivilege (requires Administrator rights).",
+        description: "Backup mode using Windows SeBackupPrivilege (requires Administrator rights; bypasses standard ACL checks).",
         category: FlagCategory::NetworkAndIo,
         default_enabled: false,
         destructive: false,
+        caution: true,
     },
     FlagSpec {
         id: "flag_zb",
         flag: "/ZB",
         label: "/ZB (Restartable + Backup)",
-        description: "Try restartable mode first, fall back to Backup mode if access is denied.",
+        description: "Try restartable mode first, fall back to Backup mode (requires Administrator rights) if access is denied.",
         category: FlagCategory::NetworkAndIo,
         default_enabled: false,
         destructive: false,
+        caution: true,
     },
     FlagSpec {
         id: "flag_j",
@@ -269,6 +318,7 @@ pub const ALL_FLAGS: &[FlagSpec] = &[
         category: FlagCategory::NetworkAndIo,
         default_enabled: false,
         destructive: false,
+        caution: false,
     },
     FlagSpec {
         id: "flag_compress",
@@ -278,6 +328,7 @@ pub const ALL_FLAGS: &[FlagSpec] = &[
         category: FlagCategory::NetworkAndIo,
         default_enabled: false,
         destructive: false,
+        caution: false,
     },
     FlagSpec {
         id: "flag_nooffload",
@@ -287,6 +338,7 @@ pub const ALL_FLAGS: &[FlagSpec] = &[
         category: FlagCategory::NetworkAndIo,
         default_enabled: false,
         destructive: false,
+        caution: false,
     },
 ];
 
@@ -305,42 +357,42 @@ pub const BUILTIN_TEMPLATES: &[BuiltinTemplate] = &[
     BuiltinTemplate {
         id: "safe_backup",
         name: "Safe Backup",
-        summary_flags: "/E /XJ /SL /MT:16 /R:2 /W:2",
+        summary_flags: "/E /XJ /SL /MT:auto /R:2 /W:2",
         when_to_use: "Routine backups to another drive or external disk. Copies new and updated files without deleting anything in destination.",
         destructive: false,
     },
     BuiltinTemplate {
         id: "nas_samba",
         name: "NAS / Samba Sync",
-        summary_flags: "/E /XJ /SL /FFT /Z /MT:8 /R:3 /W:3",
+        summary_flags: "/E /XJ /SL /FFT /Z /MT:auto /R:3 /W:3",
         when_to_use: "Backing up over LAN or Wi-Fi to a NAS, Unraid, TrueNAS, Synology, or Linux Samba share. Uses 2s FAT timestamp tolerance (/FFT) and resumable mode (/Z).",
         destructive: false,
     },
     BuiltinTemplate {
         id: "dev_project",
         name: "Dev Project Backup",
-        summary_flags: "/E /XJ /SL /MT:16 /XD node_modules target .git ...",
+        summary_flags: "/E /XJ /SL /MT:auto /XD node_modules target .git ...",
         when_to_use: "Backing up code repositories while automatically skipping heavy build folders, virtualenvs, and caches.",
         destructive: false,
     },
     BuiltinTemplate {
         id: "large_media",
         name: "Large Media / ISOs",
-        summary_flags: "/E /XJ /SL /J /MT:4 /R:3 /W:5",
+        summary_flags: "/E /XJ /SL /J /MT:auto /R:3 /W:5",
         when_to_use: "Transferring multi-GB videos, archives, or disk images with unbuffered I/O (/J) so Windows RAM cache does not stall.",
         destructive: false,
     },
     BuiltinTemplate {
         id: "mirror_sync",
         name: "Mirror Sync",
-        summary_flags: "/MIR /XJ /SL /MT:16 /R:2 /W:2",
+        summary_flags: "/MIR /XJ /SL /MT:auto /R:2 /W:2",
         when_to_use: "Exact 1:1 folder replica. WARNING: Deletes files and folders in destination that no longer exist in source.",
         destructive: true,
     },
     BuiltinTemplate {
         id: "dry_run",
         name: "Dry Run Preview",
-        summary_flags: "/E /XJ /SL /L /MT:16 /R:2 /W:2",
+        summary_flags: "/E /XJ /SL /L /MT:auto /R:2 /W:2",
         when_to_use: "Testing paths, options, or exclusions safely. Scans and previews changes without writing or deleting any files.",
         destructive: false,
     },
@@ -360,6 +412,7 @@ pub struct RobocopyConfig {
     pub wait_seconds: u32,
     pub exclude_dirs: String,
     pub exclude_files: String,
+    pub fast_start: bool,
 }
 
 impl Default for RobocopyConfig {
@@ -376,11 +429,12 @@ impl Default for RobocopyConfig {
             destination: String::new(),
             enabled_flags,
             enable_mt: true,
-            mt_threads: 16,
+            mt_threads: default_mt_threads(),
             retries: 2,
             wait_seconds: 2,
             exclude_dirs: String::new(),
             exclude_files: String::new(),
+            fast_start: false,
         }
     }
 }
@@ -389,6 +443,43 @@ impl RobocopyConfig {
     /// Checks whether a given flag string (e.g. "/E") is currently enabled.
     pub fn is_flag_enabled(&self, flag: &str) -> bool {
         self.enabled_flags.contains(flag)
+    }
+
+    /// Returns enabled flags that can delete or move files (`/MIR`, `/PURGE`, `/MOV`, `/MOVE`).
+    pub fn active_destructive_flags(&self) -> Vec<&'static str> {
+        ALL_FLAGS
+            .iter()
+            .filter(|spec| spec.destructive && self.enabled_flags.contains(spec.flag))
+            .map(|spec| spec.flag)
+            .collect()
+    }
+
+    /// Returns enabled flags requiring extra caution (`/COPYALL`, `/SEC`, `/B`, `/ZB`).
+    pub fn active_caution_flags(&self) -> Vec<&'static str> {
+        ALL_FLAGS
+            .iter()
+            .filter(|spec| spec.caution && self.enabled_flags.contains(spec.flag))
+            .map(|spec| spec.flag)
+            .collect()
+    }
+
+    /// Returns true if `/L` (dry-run list-only) is currently enabled.
+    pub fn is_dry_run(&self) -> bool {
+        self.enabled_flags.contains("/L")
+    }
+
+    /// Resets flags, performance settings, exclusions, and Fast Start to defaults
+    /// while preserving `task_name`, `source`, and `destination`.
+    pub fn reset_defaults(&mut self) {
+        let defaults = Self::default();
+        self.enabled_flags = defaults.enabled_flags;
+        self.enable_mt = defaults.enable_mt;
+        self.mt_threads = defaults.mt_threads;
+        self.retries = defaults.retries;
+        self.wait_seconds = defaults.wait_seconds;
+        self.exclude_dirs = defaults.exclude_dirs;
+        self.exclude_files = defaults.exclude_files;
+        self.fast_start = defaults.fast_start;
     }
 
     /// Toggles a flag by its spec ID while enforcing mutually exclusive Robocopy flags.
@@ -430,26 +521,26 @@ impl RobocopyConfig {
         }
     }
 
-    /// Applies a safe incremental backup preset (/E, /XJ, /SL, /MT:16, /R:2, /W:2).
+    /// Applies a safe incremental backup preset (/E, /XJ, /SL, CPU-tuned /MT, /R:2, /W:2).
     pub fn apply_safe_backup(&mut self) {
         self.enabled_flags.clear();
         self.enabled_flags.insert("/E".to_string());
         self.enabled_flags.insert("/XJ".to_string());
         self.enabled_flags.insert("/SL".to_string());
         self.enable_mt = true;
-        self.mt_threads = 16;
+        self.mt_threads = default_mt_threads();
         self.retries = 2;
         self.wait_seconds = 2;
     }
 
-    /// Applies a mirror sync preset (/MIR, /XJ, /SL, /MT:16, /R:2, /W:2).
+    /// Applies a mirror sync preset (/MIR, /XJ, /SL, CPU-tuned /MT, /R:2, /W:2).
     pub fn apply_mirror_sync(&mut self) {
         self.enabled_flags.clear();
         self.enabled_flags.insert("/MIR".to_string());
         self.enabled_flags.insert("/XJ".to_string());
         self.enabled_flags.insert("/SL".to_string());
         self.enable_mt = true;
-        self.mt_threads = 16;
+        self.mt_threads = default_mt_threads();
         self.retries = 2;
         self.wait_seconds = 2;
     }
@@ -462,7 +553,7 @@ impl RobocopyConfig {
         self.enabled_flags.insert("/SL".to_string());
         self.enabled_flags.insert("/L".to_string());
         self.enable_mt = true;
-        self.mt_threads = 16;
+        self.mt_threads = default_mt_threads();
         self.retries = 2;
         self.wait_seconds = 2;
     }
@@ -479,7 +570,7 @@ impl RobocopyConfig {
                 self.enabled_flags.insert("/FFT".to_string());
                 self.enabled_flags.insert("/Z".to_string());
                 self.enable_mt = true;
-                self.mt_threads = 8;
+                self.mt_threads = default_mt_threads().min(8);
                 self.retries = 3;
                 self.wait_seconds = 3;
             }
@@ -495,7 +586,7 @@ impl RobocopyConfig {
                 self.enabled_flags.insert("/SL".to_string());
                 self.enabled_flags.insert("/J".to_string());
                 self.enable_mt = true;
-                self.mt_threads = 4;
+                self.mt_threads = default_mt_threads().min(4);
                 self.retries = 3;
                 self.wait_seconds = 5;
             }
@@ -575,6 +666,46 @@ impl RobocopyConfig {
         tokens
     }
 
+    /// Quotes a single argument according to Windows `CommandLineToArgvW` CRT rules.
+    ///
+    /// Arguments without whitespace or quotes are returned bare so drive roots like `C:\`
+    /// do not become `"C:\"` (which Windows CRT parses as a trailing escaped quote).
+    pub fn quote_windows_arg(arg: &str) -> String {
+        if arg.is_empty() {
+            return "\"\"".to_string();
+        }
+        let needs_quotes = arg.chars().any(|ch| ch.is_whitespace() || ch == '"');
+        if !needs_quotes {
+            return arg.to_string();
+        }
+
+        let mut out = String::with_capacity(arg.len() + 4);
+        out.push('"');
+        let mut pending_backslashes = 0usize;
+        for ch in arg.chars() {
+            if ch == '\\' {
+                pending_backslashes += 1;
+            } else if ch == '"' {
+                for _ in 0..(pending_backslashes * 2 + 1) {
+                    out.push('\\');
+                }
+                pending_backslashes = 0;
+                out.push('"');
+            } else {
+                for _ in 0..pending_backslashes {
+                    out.push('\\');
+                }
+                pending_backslashes = 0;
+                out.push(ch);
+            }
+        }
+        for _ in 0..(pending_backslashes * 2) {
+            out.push('\\');
+        }
+        out.push('"');
+        out
+    }
+
     /// Builds the ordered Robocopy option arguments shared by both preview and execution.
     pub fn base_options(&self) -> Vec<String> {
         let mut opts = Vec::new();
@@ -593,7 +724,17 @@ impl RobocopyConfig {
         opts.push(format!("/R:{}", self.retries));
         opts.push(format!("/W:{}", self.wait_seconds));
 
-        let xd_tokens = Self::parse_exclusion_tokens(&self.exclude_dirs);
+        let xd_tokens: Vec<String> = Self::parse_exclusion_tokens(&self.exclude_dirs)
+            .into_iter()
+            .map(|tok| {
+                if tok.ends_with('\\') || tok.ends_with('/') {
+                    Self::normalize_windows_path(&tok)
+                } else {
+                    tok
+                }
+            })
+            .filter(|tok| !tok.is_empty())
+            .collect();
         if !xd_tokens.is_empty() {
             opts.push("/XD".to_string());
             opts.extend(xd_tokens);
@@ -624,6 +765,7 @@ impl RobocopyConfig {
             args.push("/L".to_string());
         }
         args.push("/NFL".to_string());
+        args.push("/UNICODE".to_string());
         args
     }
 
@@ -633,6 +775,7 @@ impl RobocopyConfig {
         args.extend(self.base_options());
         args.push("/NC".to_string());
         args.push("/FP".to_string());
+        args.push("/UNICODE".to_string());
         args
     }
 
@@ -649,16 +792,12 @@ impl RobocopyConfig {
 
         let mut parts = vec![
             "robocopy.exe".to_string(),
-            format!("\"{src_display}\""),
-            format!("\"{dst_display}\""),
+            Self::quote_windows_arg(src_display),
+            Self::quote_windows_arg(dst_display),
         ];
 
         for opt in self.base_options() {
-            if opt.contains(' ') {
-                parts.push(format!("\"{opt}\""));
-            } else {
-                parts.push(opt);
-            }
+            parts.push(Self::quote_windows_arg(&opt));
         }
 
         parts.join(" ")
@@ -721,5 +860,94 @@ pub fn robocopy_exit_code_description(code: i32) -> String {
         format!("Exit code {code} (Failure): {}", notes.join("; "))
     } else {
         format!("Exit code {code} (Success): {}", notes.join("; "))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn flag_mutual_exclusions_are_enforced() {
+        let mut cfg = RobocopyConfig::default();
+        assert!(cfg.is_flag_enabled("/E"));
+
+        cfg.toggle_flag("flag_s", true);
+        assert!(cfg.is_flag_enabled("/S"));
+        assert!(!cfg.is_flag_enabled("/E"));
+
+        cfg.toggle_flag("flag_mir", true);
+        assert!(cfg.is_flag_enabled("/MIR"));
+        assert!(!cfg.is_flag_enabled("/S"));
+        assert_eq!(cfg.active_destructive_flags(), vec!["/MIR"]);
+
+        cfg.toggle_flag("flag_mov", true);
+        cfg.toggle_flag("flag_move", true);
+        assert!(cfg.is_flag_enabled("/MOVE"));
+        assert!(!cfg.is_flag_enabled("/MOV"));
+
+        cfg.toggle_flag("flag_z", true);
+        cfg.toggle_flag("flag_zb", true);
+        assert!(cfg.is_flag_enabled("/ZB"));
+        assert!(!cfg.is_flag_enabled("/Z"));
+    }
+
+    #[test]
+    fn windows_path_normalization_handles_trailing_slashes_and_drive_roots() {
+        assert_eq!(RobocopyConfig::normalize_windows_path(r#" "C:\" "#), r"C:\");
+        assert_eq!(RobocopyConfig::normalize_windows_path("c:"), "c:\\");
+        assert_eq!(
+            RobocopyConfig::normalize_windows_path(r"D:\My Folder\Sub\"),
+            r"D:\My Folder\Sub"
+        );
+        assert_eq!(
+            RobocopyConfig::normalize_windows_path(r"\\nas\share\backups\"),
+            r"\\nas\share\backups"
+        );
+    }
+
+    #[test]
+    fn quote_windows_arg_prevents_trailing_backslash_escape_bug() {
+        assert_eq!(RobocopyConfig::quote_windows_arg(r"C:\"), r"C:\");
+        assert_eq!(
+            RobocopyConfig::quote_windows_arg(r"D:\Folder With Spaces"),
+            r#""D:\Folder With Spaces""#
+        );
+        assert_eq!(
+            RobocopyConfig::quote_windows_arg(r"D:\Trailing Slash\"),
+            r#""D:\Trailing Slash\\""#
+        );
+    }
+
+    #[test]
+    fn exclusion_tokens_and_command_preview_work() {
+        let tokens = RobocopyConfig::parse_exclusion_tokens(r#"node_modules, "My Cache\" target"#);
+        assert_eq!(tokens, vec!["node_modules", r"My Cache\", "target"]);
+
+        let mut cfg = RobocopyConfig {
+            source: r"C:\Projects\My App\".to_string(),
+            destination: r"D:\Backups\My App\".to_string(),
+            exclude_dirs: r#"node_modules "Build Output\""#.to_string(),
+            ..Default::default()
+        };
+        let preview = cfg.command_preview();
+        assert!(preview.contains(r#""C:\Projects\My App""#));
+        assert!(preview.contains(r#""D:\Backups\My App""#));
+        assert!(preview.contains(r#""Build Output""#));
+
+        cfg.toggle_flag("flag_l", true);
+        assert!(cfg.is_dry_run());
+        cfg.reset_defaults();
+        assert!(!cfg.is_dry_run());
+        assert!(!cfg.fast_start);
+        assert_eq!(cfg.source, r"C:\Projects\My App\");
+    }
+
+    #[test]
+    fn exit_code_descriptions_cover_success_and_failure_bits() {
+        assert!(robocopy_exit_code_description(0).contains("No files were copied"));
+        assert!(robocopy_exit_code_description(3).contains("Success"));
+        assert!(robocopy_exit_code_description(8).contains("Failure"));
+        assert!(robocopy_exit_code_description(16).contains("fatal error"));
     }
 }

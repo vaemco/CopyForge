@@ -12,11 +12,15 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::robocopy::options::{ALL_FLAGS, FlagCategory, RobocopyConfig};
+use crate::robocopy::options::{
+    ALL_FLAGS, FlagCategory, RobocopyConfig, detected_logical_cores, recommended_mt_threads,
+};
 
 use super::app::CopyForgeApp;
+use super::log_reader_modal::tint;
 
-/// Renders collapsible Robocopy option categories with hover tooltips and performance/exclusion settings.
+/// Renders collapsible Robocopy option categories with a Safety Legend, hover tooltips,
+/// and CPU-aware performance/exclusion settings.
 #[allow(clippy::too_many_arguments)]
 pub fn render_options_panel(
     config: &RobocopyConfig,
@@ -35,7 +39,12 @@ pub fn render_options_panel(
     let fg = cx.theme().foreground;
     let muted_fg = cx.theme().muted_foreground;
     let danger_color = cx.theme().danger;
-    let primary = cx.theme().primary;
+    let warning_color = cx.theme().warning;
+    let info_color = cx.theme().info;
+
+    let logical_cores = detected_logical_cores();
+    let rec_threads = recommended_mt_threads(logical_cores);
+    let high_threads_threshold = (logical_cores * 2).max(8);
 
     let mut categories_col = v_flex().gap_2();
 
@@ -44,11 +53,14 @@ pub fn render_options_panel(
             .iter()
             .filter(|spec| spec.category == category)
             .collect();
-        let active_flags: Vec<&'static str> = specs
+        let active_specs: Vec<_> = specs
             .iter()
+            .copied()
             .filter(|spec| config.is_flag_enabled(spec.flag))
-            .map(|spec| spec.flag)
             .collect();
+        let active_flags: Vec<&'static str> = active_specs.iter().map(|s| s.flag).collect();
+        let has_active_danger = active_specs.iter().any(|s| s.destructive);
+        let has_active_caution = active_specs.iter().any(|s| s.caution);
 
         let is_expanded = expanded_categories.contains(&category);
         let marker = if is_expanded { "[-]" } else { "[+]" };
@@ -57,10 +69,14 @@ pub fn render_options_panel(
         } else {
             format!("{} active: {}", active_flags.len(), active_flags.join(" "))
         };
-        let summary_color = if active_flags.is_empty() {
-            muted_fg
+        let summary_color = if has_active_danger {
+            danger_color
+        } else if has_active_caution {
+            warning_color
+        } else if !active_flags.is_empty() {
+            info_color
         } else {
-            primary
+            muted_fg
         };
 
         let mut section = v_flex()
@@ -69,7 +85,13 @@ pub fn render_options_panel(
             .rounded_md()
             .bg(bg)
             .border_1()
-            .border_color(border_color)
+            .border_color(if has_active_danger {
+                danger_color
+            } else if has_active_caution {
+                warning_color
+            } else {
+                border_color
+            })
             .child(
                 div()
                     .id(SharedString::from(format!("cat-header-{idx}")))
@@ -88,7 +110,18 @@ pub fn render_options_panel(
                                     .text_color(fg)
                                     .child(format!("{marker} {}", category.label())),
                             )
-                            .child(div().text_xs().text_color(summary_color).child(summary)),
+                            .child(
+                                div()
+                                    .px_1p5()
+                                    .py_0p5()
+                                    .rounded_sm()
+                                    .when(!active_flags.is_empty(), |el| {
+                                        el.bg(tint(summary_color, 0.14))
+                                    })
+                                    .text_xs()
+                                    .text_color(summary_color)
+                                    .child(summary),
+                            ),
                     ),
             );
 
@@ -97,26 +130,72 @@ pub fn render_options_panel(
             for spec in specs {
                 let checked = config.is_flag_enabled(spec.flag);
                 let spec_id = spec.id;
-                let mut label_text = spec.label.to_string();
-                if spec.destructive {
-                    label_text.push_str(" [!]");
-                }
 
                 let checkbox = Checkbox::new(spec.id)
                     .checked(checked)
-                    .label(label_text)
+                    .label(spec.label)
                     .tooltip(spec.description)
                     .on_click(cx.listener(move |this, next_checked, _, cx| {
                         this.on_toggle_flag(spec_id, *next_checked, cx);
                     }));
 
-                let item_box = div()
-                    .p_1()
-                    .rounded_sm()
-                    .when(spec.destructive && checked, |d| {
-                        d.border_1().border_color(danger_color)
-                    })
-                    .child(checkbox);
+                let mut item_box = h_flex()
+                    .justify_between()
+                    .items_center()
+                    .gap_1p5()
+                    .px_2()
+                    .py_1()
+                    .rounded_sm();
+
+                if spec.destructive {
+                    item_box = item_box
+                        .border_1()
+                        .border_l_2()
+                        .border_color(danger_color)
+                        .bg(if checked {
+                            tint(danger_color, 0.16)
+                        } else {
+                            tint(danger_color, 0.05)
+                        })
+                        .child(checkbox)
+                        .child(
+                            div()
+                                .px_1p5()
+                                .py_0p5()
+                                .rounded_sm()
+                                .bg(tint(danger_color, 0.20))
+                                .text_xs()
+                                .font_semibold()
+                                .text_color(danger_color)
+                                .child("DANGER"),
+                        );
+                } else if spec.caution {
+                    item_box = item_box
+                        .border_1()
+                        .border_l_2()
+                        .border_color(warning_color)
+                        .bg(if checked {
+                            tint(warning_color, 0.14)
+                        } else {
+                            tint(warning_color, 0.05)
+                        })
+                        .child(checkbox)
+                        .child(
+                            div()
+                                .px_1p5()
+                                .py_0p5()
+                                .rounded_sm()
+                                .bg(tint(warning_color, 0.20))
+                                .text_xs()
+                                .font_semibold()
+                                .text_color(warning_color)
+                                .child("CAUTION"),
+                        );
+                } else {
+                    item_box = item_box
+                        .when(checked, |el| el.bg(tint(info_color, 0.08)))
+                        .child(checkbox);
+                }
 
                 grid = grid.child(item_box);
             }
@@ -168,12 +247,70 @@ pub fn render_options_panel(
                                     "{perf_marker} Performance, Retries, and Exclusions"
                                 )),
                         )
-                        .child(div().text_xs().text_color(primary).child(perf_summary)),
+                        .child(
+                            div()
+                                .px_1p5()
+                                .py_0p5()
+                                .rounded_sm()
+                                .bg(tint(info_color, 0.14))
+                                .text_xs()
+                                .text_color(info_color)
+                                .child(perf_summary),
+                        ),
                 ),
         );
 
     if perf_expanded {
         perf_section = perf_section
+            .child(
+                // CPU-aware thread advisor strip
+                h_flex()
+                    .justify_between()
+                    .gap_2()
+                    .px_2p5()
+                    .py_1p5()
+                    .rounded_sm()
+                    .bg(tint(info_color, 0.10))
+                    .border_1()
+                    .border_color(tint(info_color, 0.45))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(info_color)
+                            .child(format!(
+                                "Detected CPU: {logical_cores} logical threads | Recommended /MT:{rec_threads} for this PC"
+                            )),
+                    )
+                    .child(
+                        Button::new("auto-mt-btn")
+                            .xsmall()
+                            .label(format!("Auto (/MT:{rec_threads})"))
+                            .tooltip("Apply the CPU-recommended Robocopy thread count for this machine.")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.apply_recommended_mt(window, cx);
+                            })),
+                    ),
+            )
+            .when(
+                config.enable_mt && (config.mt_threads as usize) > high_threads_threshold,
+                |sec| {
+                    sec.child(
+                        div()
+                            .px_2p5()
+                            .py_1p5()
+                            .rounded_sm()
+                            .bg(tint(warning_color, 0.12))
+                            .border_1()
+                            .border_color(warning_color)
+                            .text_xs()
+                            .text_color(warning_color)
+                            .child(format!(
+                                "Warning: /MT:{} is high for a {logical_cores}-thread CPU - may slow older drives or cause system stutter.",
+                                config.mt_threads
+                            )),
+                    )
+                },
+            )
             .child(
                 h_flex()
                     .gap_3()
@@ -196,7 +333,7 @@ pub fn render_options_panel(
                                     .id("mt-threads-wrap")
                                     .tooltip(|window, cx| {
                                         Tooltip::new(
-                                            "Number of parallel copy threads (1 to 128). Default is 16.",
+                                            "Number of parallel copy threads (1 to 128). Default is tuned to your CPU.",
                                         )
                                         .build(window, cx)
                                     })
@@ -294,8 +431,8 @@ pub fn render_options_panel(
     }
 
     v_flex()
-        .gap_3()
-        .p_4()
+        .gap_2p5()
+        .p_3p5()
         .rounded_lg()
         .bg(card_bg)
         .border_1()
@@ -339,6 +476,92 @@ pub fn render_options_panel(
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.collapse_all_categories(cx);
                                 })),
+                        )
+                        .child(
+                            Button::new("reset-option-defaults")
+                                .xsmall()
+                                .label("Reset Defaults")
+                                .tooltip("Reset flags, threads, retries, exclusions, and Fast Start to defaults (keeps folders).")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.reset_option_defaults(window, cx);
+                                })),
+                        ),
+                ),
+        )
+        .child(
+            // Safety Legend explaining why dangerous and caution options are highlighted
+            v_flex()
+                .gap_1()
+                .px_2p5()
+                .py_2()
+                .rounded_md()
+                .bg(bg)
+                .border_1()
+                .border_color(border_color)
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            div()
+                                .px_1p5()
+                                .py_0p5()
+                                .rounded_sm()
+                                .bg(tint(danger_color, 0.18))
+                                .text_xs()
+                                .font_semibold()
+                                .text_color(danger_color)
+                                .child("DANGER"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(fg)
+                                .child("Deletes extra destination files (/MIR, /PURGE) or deletes source files after copy (/MOV, /MOVE). Test with /L first."),
+                        ),
+                )
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            div()
+                                .px_1p5()
+                                .py_0p5()
+                                .rounded_sm()
+                                .bg(tint(warning_color, 0.18))
+                                .text_xs()
+                                .font_semibold()
+                                .text_color(warning_color)
+                                .child("CAUTION"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(fg)
+                                .child("Overwrites NTFS permissions/ACLs or requires Administrator Backup privileges (/COPYALL, /SEC, /B, /ZB)."),
+                        ),
+                )
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            div()
+                                .px_1p5()
+                                .py_0p5()
+                                .rounded_sm()
+                                .bg(tint(info_color, 0.18))
+                                .text_xs()
+                                .font_semibold()
+                                .text_color(info_color)
+                                .child("SAFE"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(muted_fg)
+                                .child("Standard additive copy, symlink, timestamp, or filter options."),
                         ),
                 ),
         )

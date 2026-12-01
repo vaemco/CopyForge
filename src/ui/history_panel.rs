@@ -13,6 +13,7 @@ use gpui_kit::*;
 use crate::robocopy::storage::{RunRecord, RunStatus};
 
 use super::app::CopyForgeApp;
+use super::log_reader_modal::tint;
 use super::task_panel::{format_duration, format_size, truncate_tail};
 
 /// Renders the persistent Run History & Log Archive tab inside the right sidebar.
@@ -83,6 +84,7 @@ pub fn render_history_panel(
         for record in filtered {
             let rec_id = record.id.clone();
             let rec_id_log = record.id.clone();
+            let rec_id_reader = record.id.clone();
             let rec_id_load = record.id.clone();
             let rec_id_del = record.id.clone();
             let log_path = record.log_file.clone();
@@ -121,6 +123,10 @@ pub fn render_history_panel(
                         )
                         .child(
                             div()
+                                .px_1p5()
+                                .py_0p5()
+                                .rounded_sm()
+                                .bg(tint(status_color, 0.16))
                                 .text_xs()
                                 .font_semibold()
                                 .text_color(status_color)
@@ -140,13 +146,23 @@ pub fn render_history_panel(
                         .text_color(fg)
                         .child(record.exit_summary.clone()),
                 )
-                .child(div().text_xs().text_color(muted_fg).child(format!(
-                    "Copied: {} / {} files | {} / {}",
-                    record.files_copied,
-                    record.planned_files,
-                    format_size(record.bytes_copied),
-                    format_size(record.planned_bytes)
-                )));
+                .child(div().text_xs().text_color(muted_fg).child(
+                    if record.config.fast_start && record.planned_files == 0 {
+                        format!(
+                            "Copied: {} files | {} (Fast Start)",
+                            record.files_copied,
+                            format_size(record.bytes_copied),
+                        )
+                    } else {
+                        format!(
+                            "Copied: {} / {} files | {} / {}",
+                            record.files_copied,
+                            record.planned_files,
+                            format_size(record.bytes_copied),
+                            format_size(record.planned_bytes)
+                        )
+                    },
+                ));
 
             if !record.error_lines.is_empty() {
                 let preview_count = record.error_lines.len().min(5);
@@ -182,12 +198,21 @@ pub fn render_history_panel(
                     .gap_1p5()
                     .pt_1()
                     .child(
+                        Button::new(SharedString::from(format!("hist-reader-{rec_id}")))
+                            .xsmall()
+                            .label("Log Reader")
+                            .tooltip("Inspect this run line by line in the color-coded In-App Log Reader.")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.open_log_reader(Some(rec_id_reader.clone()), cx);
+                            })),
+                    )
+                    .child(
                         Button::new(SharedString::from(format!("hist-log-{rec_id}")))
                             .xsmall()
                             .label(if is_log_open {
-                                "Hide Log"
+                                "Hide Inline"
                             } else {
-                                "View Full Log"
+                                "Inline Log"
                             })
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.toggle_history_log(&rec_id_log, cx);
